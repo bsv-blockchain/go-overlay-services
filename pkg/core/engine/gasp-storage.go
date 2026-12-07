@@ -340,7 +340,7 @@ func (s *OverlayGASPStorage) ValidateGraphAnchor(ctx context.Context, graphID *t
 	}
 	if rootNode, ok := graph.nodes.Load(*graphID); !ok {
 		return ErrMissingInput
-	} else if beef, err := s.getBEEFForNode(graph, rootNode.(*GraphNode)); err != nil {
+	} else if beef, err := s.getBEEFForNode(ctx, graph, rootNode.(*GraphNode)); err != nil {
 		return err
 	} else if tx, err := transaction.NewTransactionFromBEEF(beef); err != nil {
 		return err
@@ -496,7 +496,7 @@ func (s *OverlayGASPStorage) submitBeef(ctx context.Context, beef []byte) error 
 // computeOrderedBEEFsForGraph returns one BEEF per transaction in the graph, ordered so that
 // every transaction appears after all of its in-graph inputs. Validation and submission both
 // rely on this order: a transaction's inputs must be dealt with before the transaction itself.
-func (s *OverlayGASPStorage) computeOrderedBEEFsForGraph(_ context.Context, graph *graphContext) ([][]byte, error) {
+func (s *OverlayGASPStorage) computeOrderedBEEFsForGraph(ctx context.Context, graph *graphContext) ([][]byte, error) {
 	nodes := make(map[chainhash.Hash]*GraphNode)
 	graph.nodes.Range(func(_, value any) bool {
 		node := value.(*GraphNode)
@@ -540,7 +540,7 @@ func (s *OverlayGASPStorage) computeOrderedBEEFsForGraph(_ context.Context, grap
 			if !ready {
 				continue
 			}
-			beef, err := s.getBEEFForNode(graph, nodes[txid])
+			beef, err := s.getBEEFForNode(ctx, graph, nodes[txid])
 			if err != nil {
 				return nil, err
 			}
@@ -555,7 +555,44 @@ func (s *OverlayGASPStorage) computeOrderedBEEFsForGraph(_ context.Context, grap
 	return beefs, nil
 }
 
-func (s *OverlayGASPStorage) getBEEFForNode(graph *graphContext, node *GraphNode) ([]byte, error) {
+// storedInput returns the transaction that created outpoint, with its stored
+// ancestry and proofs, when this host already holds that output for the topic,
+// and ErrRequiredInputNodeNotFoundInTempGraph otherwise. FindNeededInputs
+// strips such inputs from the request sent to the peer, so they never become
+// graph nodes; without this, an unproven output whose parent this host already
+// stores (for example because the parent transaction's other outputs were
+// synced first) cannot be serialized.
+func (s *OverlayGASPStorage) storedInput(ctx context.Context, outpoint *transaction.Outpoint) (*transaction.Transaction, error) {
+	output, err := s.Engine.Storage.FindOutput(ctx, outpoint, &s.Topic, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if output == nil || output.Beef == nil {
+		return nil, ErrRequiredInputNodeNotFoundInTempGraph
+	}
+	tx := output.Beef.FindAtomicTransactionByHash(&outpoint.Txid)
+	if tx == nil {
+		return nil, ErrRequiredInputNodeNotFoundInTempGraph
+	}
+	return tx, nil
+}
+
+// inputSource returns the source transaction for an input of an unproven
+// node: hydrated from the graph when the outpoint is a graph node, and read
+// from this host's storage otherwise.
+func (s *OverlayGASPStorage) inputSource(
+	ctx context.Context,
+	graph *graphContext,
+	outpoint *transaction.Outpoint,
+	hydrate func(node *GraphNode) (*transaction.Transaction, error),
+) (*transaction.Transaction, error) {
+	if foundNode, ok := graph.nodes.Load(*outpoint); ok {
+		return hydrate(foundNode.(*GraphNode))
+	}
+	return s.storedInput(ctx, outpoint)
+}
+
+func (s *OverlayGASPStorage) getBEEFForNode(ctx context.Context, graph *graphContext, node *GraphNode) ([]byte, error) {
 	if node == nil {
 		s.log().Error("getBEEFForNode called with nil node", "goroutines", runtime.NumGoroutine())
 		return nil, ErrNilNode
@@ -582,11 +619,7 @@ func (s *OverlayGASPStorage) getBEEFForNode(graph *graphContext, node *GraphNode
 				Txid:  *input.SourceTXID,
 				Index: input.SourceTxOutIndex,
 			}
-			foundNode, ok := graph.nodes.Load(*outpoint)
-			if !ok {
-				return nil, ErrRequiredInputNodeNotFoundInTempGraph
-			}
-			if tx.Inputs[vin].SourceTransaction, err = hydrator(foundNode.(*GraphNode)); err != nil {
+			if tx.Inputs[vin].SourceTransaction, err = s.inputSource(ctx, graph, outpoint, hydrator); err != nil {
 				return nil, err
 			}
 		}
