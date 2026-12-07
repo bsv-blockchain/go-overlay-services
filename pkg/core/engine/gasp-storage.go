@@ -344,10 +344,8 @@ func (s *OverlayGASPStorage) ValidateGraphAnchor(ctx context.Context, graphID *t
 		return err
 	} else if tx, err := transaction.NewTransactionFromBEEF(beef); err != nil {
 		return err
-	} else if valid, err := spv.Verify(ctx, tx, s.Engine.ChainTracker, nil); err != nil {
+	} else if err := s.verifyAnchor(ctx, tx); err != nil {
 		return err
-	} else if !valid {
-		return ErrGraphAnchorInvalidTx
 	}
 	beefs, beefsErr := s.computeOrderedBEEFsForGraph(ctx, graph)
 	if beefsErr != nil {
@@ -407,6 +405,24 @@ func (s *OverlayGASPStorage) ValidateGraphAnchor(ctx context.Context, graphID *t
 	}
 	if _, ok := coins[*graphID]; !ok {
 		return ErrGraphNoTopicalAdmittance
+	}
+	return nil
+}
+
+// verifyAnchor checks the graph's root transaction as Submit checks a
+// transaction: with the host's Engine.Verifier when one is set, so a host that
+// admits a transaction in Submit does not refuse the same transaction when it
+// arrives by sync; otherwise with spv.Verify against the engine's ChainTracker.
+func (s *OverlayGASPStorage) verifyAnchor(ctx context.Context, tx *transaction.Transaction) error {
+	if s.Engine.Verifier != nil {
+		return s.Engine.Verifier(ctx, tx, tx.TxID())
+	}
+	valid, err := spv.Verify(ctx, tx, s.Engine.ChainTracker, nil)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrGraphAnchorInvalidTx
 	}
 	return nil
 }
