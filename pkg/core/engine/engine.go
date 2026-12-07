@@ -705,6 +705,13 @@ func (e *Engine) updateConsumedByReferences(ctx context.Context, outputsConsumed
 }
 
 // propagateToNetwork propagates the transaction to other overlay nodes via SHIP/SLAP.
+//
+// A topic is relevant only when this submission admits an output or removes one.
+// Coins kept in the topic (CoinsToRetain) do not count: the TypeScript engine
+// propagates when outputsToAdmit or coinsRemoved is non-empty. Length is used
+// instead of nil, so an empty slice is the same as an omitted one. By the time
+// this runs, commitAdmittedOutputs has appended each spent input that was not
+// retained to CoinsRemoved, including a spend that admits no replacement.
 func (e *Engine) propagateToNetwork(ctx context.Context, tx *transaction.Transaction, txid *chainhash.Hash, steak overlay.Steak, dupeTopics map[string]struct{}, mode SumbitMode) {
 	if e.Advertiser == nil || mode == SubmitModeHistorical {
 		return
@@ -712,7 +719,7 @@ func (e *Engine) propagateToNetwork(ctx context.Context, tx *transaction.Transac
 
 	relevantTopics := make([]string, 0, len(steak))
 	for t, s := range steak {
-		if s.OutputsToAdmit == nil && s.CoinsToRetain == nil {
+		if s == nil || (len(s.OutputsToAdmit) == 0 && len(s.CoinsRemoved) == 0) {
 			continue
 		}
 		if _, ok := dupeTopics[t]; !ok {
