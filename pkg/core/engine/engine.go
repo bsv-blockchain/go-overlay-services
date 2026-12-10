@@ -107,7 +107,9 @@ type Engine struct {
 	BroadcastFacilitator    topic.Facilitator
 	LookupResolver          LookupResolverProvider
 	OnAdmission             func(txid *chainhash.Hash, steak *overlay.Steak, beef []byte)
-	// Verifier, when set, replaces the engine's own spv.Verify call in Submit.
+	// Verifier, when set, replaces the engine's own spv.Verify call in Submit
+	// and in GASP graph validation (the root of each synced graph), so a
+	// transaction is held to the same rule however it arrives.
 	// It must return nil only for a transaction it has verified in full: the
 	// merkle paths and the scripts of tx and of its unproven ancestors. A
 	// non-nil error rejects the submission and is returned to the caller.
@@ -424,7 +426,11 @@ func (e *Engine) validateTopicsAndGetManagers(topics []string) (map[string]Topic
 // host's Verifier when one is set.
 func (e *Engine) verifyTransaction(ctx context.Context, tx *transaction.Transaction, txid *chainhash.Hash) error {
 	if e.Verifier != nil {
-		return e.Verifier(ctx, tx, txid)
+		if err := e.Verifier(ctx, tx, txid); err != nil {
+			slog.Error("transaction rejected by Verifier in Submit", "txid", txid.String(), "error", err)
+			return err
+		}
+		return nil
 	}
 	valid, err := spv.Verify(ctx, tx, e.ChainTracker, nil)
 	if err != nil {
