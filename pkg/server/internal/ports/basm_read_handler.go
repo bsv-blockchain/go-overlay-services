@@ -122,7 +122,8 @@ func (h *BASMReadHandler) writeJSONResponse(ctx context.Context, c *fiber.Ctx, r
 	if err = ctx.Err(); err != nil {
 		return h.writeMappedError(c, err)
 	}
-	return c.Status(fiber.StatusOK).Type(fiber.MIMEApplicationJSON).Send(encoded)
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Status(fiber.StatusOK).Send(encoded)
 }
 
 func (h *BASMReadHandler) topic(c *fiber.Ctx, required bool) (string, error) {

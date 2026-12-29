@@ -112,6 +112,7 @@ func TestBASMHTTPRoutesServeAllReadShapes(t *testing.T) {
 			}
 			response := testBASMRequest(t, app, request)
 			assert.Equal(t, fiber.StatusOK, response.StatusCode)
+			assert.Equal(t, fiber.MIMEApplicationJSON, response.Header.Get(fiber.HeaderContentType))
 			var body map[string]any
 			require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
 			assert.NotEqual(t, "error", body["status"])
